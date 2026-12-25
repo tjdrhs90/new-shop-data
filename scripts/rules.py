@@ -4,7 +4,10 @@ import re
 
 SERVICES = {"food": "general_restaurants_v2", "cafe": "rest_cafes_v2", "bakery": "bakeries"}
 # 숙소. 값의 첫 글자가 id 에 든다.
-STAYS = {"lodgings": "lodging", "rural_homestays": "rural", "hanok_experience": "hanok"}
+STAYS = {"lodgings": "lodging", "rural_homestays": "rural", "hanok_experience": "hanok",
+         "general_campgrounds": "camp", "auto_campgrounds": "auto", "foreigner_city_homestays": "foreign"}
+# 법으로 외국인 관광객만 받는 숙소. 서울에만 석 달에 800곳이 넘어 동네 목록에 섞으면 가게가 묻힌다. 전국 숙소(stay.json)에만 둔다.
+FOREIGN = "외국인 도시민박"
 
 # 앱의 갈래. 저장값이라 바꾸지 않는다.
 _BY_TYPE = {
@@ -101,6 +104,10 @@ def stay_type(service, kind):
         return "민박"
     if service == "hanok_experience":
         return "한옥"
+    if service in ("general_campgrounds", "auto_campgrounds"):
+        return "캠핑장"
+    if service == "foreigner_city_homestays":
+        return FOREIGN
     kind = kind or ""
     for word, name in (("호텔", "호텔"), ("콘도", "콘도"), ("여관", "여관"), ("여인숙", "여인숙"), ("생활", "생활숙박")):
         if word in kind:

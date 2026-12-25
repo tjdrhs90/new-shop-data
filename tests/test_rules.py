@@ -280,6 +280,17 @@ def test_숙소():
     assert out[0]["g"] == "stay" and next(s for s in out if s["n"] == "하도 민박")["o"] == "구좌읍"
 
 
+def test_캠핑장과_외국인_도시민박():
+    got = {"general_campgrounds": [stay(BPLC_NM="솔바람 야영장")], "auto_campgrounds": [stay(BPLC_NM="오토캠프", ROAD_NM_ADDR="")],
+           "foreigner_city_homestays": [stay(BPLC_NM="망원 호야")]}
+    out = build.stays(got, TODAY)
+    assert {(s["n"], s["u"]) for s in out} == {("솔바람 야영장", "캠핑장"), ("오토캠프", "캠핑장"), ("망원 호야", "외국인 도시민박")}
+    assert len({s["i"] for s in out}) == 3 and len({v[0] for v in build.rules.STAYS.values()}) == len(build.rules.STAYS)
+    files = {"6510000": {"s": []}}
+    build.with_stays(files, out)                       # 동네 목록에는 외국인 전용을 섞지 않는다
+    assert {s["n"] for s in files["6510000"]["s"]} == {"솔바람 야영장", "오토캠프"}
+
+
 def test_한_건물의_호실은_한_숙소다():
     road = "부산광역시 해운대구 달맞이길 1"
     got = {"lodgings": [stay(MNG_NO=f"M{i}", BPLC_NM=n, ROAD_NM_ADDR=f"{road}, {i}층", BZSTAT_SE_NM="숙박업(생활)", LCPMT_YMD=f"2026-11-0{i}")

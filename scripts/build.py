@@ -67,7 +67,7 @@ def fetch(org, today, since):
 
 
 def fetch_stays(today):
-    """전국에서 90일 안에 허가 난 숙소. 모두 천 곳 남짓이라 지역을 나누지 않고 한 번에 받는다."""
+    """전국에서 90일 안에 허가 난 숙소. 모두 이천 곳 남짓이라 지역을 나누지 않고 한 번에 받는다."""
     start = (today - dt.timedelta(days=DAYS)).strftime("%Y%m%d")
     return {s: rows(s, LCPMT_YMD__GTE=start) for s in rules.STAYS}
 
@@ -95,9 +95,9 @@ def stays(got, today):
 
 
 def with_stays(files, new):
-    """지역 파일에 그 지역 숙소를 섞어 넣는다. 이미 든 숙소는 갈아 끼운다."""
+    """지역 파일에 그 지역 숙소를 섞어 넣는다(외국인 도시민박은 뺀다). 이미 든 숙소는 갈아 끼운다."""
     for code, f in files.items():
-        mine = [{k: v for k, v in s.items() if k != "c"} for s in new if s["c"] == code]
+        mine = [{k: v for k, v in s.items() if k != "c"} for s in new if s["c"] == code and s.get("u") != rules.FOREIGN]
         f["s"] = sorted([s for s in f["s"] if s["g"] != "stay"] + mine, key=lambda s: (s["d"], s["i"]), reverse=True)
 
 
