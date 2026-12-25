@@ -23,7 +23,7 @@ def main(asof, *paths):
                 if rules.day(r["인허가일자"]) >= start:
                     got[r["개방자치단체코드"]][service][0].append({v: r[k].strip() for k, v in COLUMNS.items()})
     regions = json.loads((build.ROOT / "regions.json").read_text())
-    build.write(regions, got, today, {"since": asof})
+    build.write(regions, got, today, {"since": asof}, check=False)
 
 
 if __name__ == "__main__":

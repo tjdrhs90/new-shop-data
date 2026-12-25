@@ -10,17 +10,23 @@ _BY_TYPE = {
     "중국식": "food", "일식": "food", "한식": "food", "분식": "food", "경양식": "food",
     "호프/통닭": "bar", "감성주점": "bar", "정종/대포집/소주방": "bar", "라이브카페": "bar", "룸살롱": None, "까페": "cafe",
 }
-_SKIP_TYPE = {"편의점", "철도역구내", "극장", "유원지", "관광호텔", "출장조리", "이동조리", "고속도로", "일반조리판매 "}
+_SKIP_TYPE = {"편의점", "철도역구내", "극장", "유원지", "관광호텔", "출장조리", "이동조리", "고속도로", "일반조리판매 ", "푸드트럭"}
 _CAFE = re.compile(r"카페|커피|까페|coffee|cafe|café|다방|찻집|티하우스|로스터|에스프레소|디저트", re.I)
 _BAKERY = re.compile(r"베이커리|제과|빵|베이크|케이크|케잌|bakery|bake|과자점|도넛|쿠키|베이글", re.I)
-_BAR = re.compile(r"호프|포차|이자카야|주점|술집|맥주|와인바|펍|\bpub\b|\bbar\b|혼술|칵테일", re.I)
+# '원주점'·'청주점' 같은 지점 이름은 주점이 아니다.
+_BAR = re.compile(r"호프|포차|이자카야|(?<![원전광양파여상경진제공나영충청성무완])주점|술집|맥주|와인바|펍|\bpub\b|\bbar\b|혼술|칵테일", re.I)
+# 업태가 '호프/통닭' 이어도 치킨집은 술집이 아니다.
+_CHICKEN = re.compile(r"치킨|통닭|닭|후라이드|프라이드|바베큐|바비큐|비비큐|bbq|비에이치씨|bhc|멕시카나|페리카나|또래오래|지코바|케이에프씨|kfc", re.I)
 _SKIP_NAME = re.compile(
     r"편의점|씨유|\bCU\b|지에스\s*\(?(?:GS)?\)?\s*25|GS\s*25|세븐일레븐|이마트\s*24|미니스톱|"
-    r"PC방|피씨방|PC\b|피씨(?:$|\s)|피시방|노래|당구|스크린|골프|볼링|만화|키즈풀|"
-    r"구내식당|급식|요양|병원|어린이집|유치원|학교|교회|장례|웨딩|예식|"
-    r"컴퍼니$|푸드시스템|에프앤비$|F&B$|유통$|상사$|마트$|슈퍼|정육|떡집$|식자재", re.I)
-_TEMP_ADDR = re.compile(r"행사장|축제|특설|팝업|임시|박람회|전시장|이벤트홀|푸드트럭|(?:체육관|운동장|주차장|광장)(?!로|길|동|\d)")
-_MALL = re.compile(r"백화점|아울렛|아웃렛")
+    r"PC방|피씨방|PC\b|피씨(?:$|\s)|피시방|노래|당구|스크린(?!점)|골프(?!점)|볼링|만화|키즈풀|"
+    # '○○병원점'·'○○대학교점'·'육식사관학교 ○○점' 은 그 안이나 이름만 그런 보통 가게다. 정육식당·호떡집·슈퍼크리스피도 음식점이다.
+    r"구내식당|급식|요양|병원(?!\S*점)|어린이집|유치원|학교$|교회|장례|웨딩|예식|"
+    r"컴퍼니$|푸드시스템|에프앤비$|F&B$|유통$|상사$|마트$|슈퍼$|슈퍼마켓|정육점$|(?<!호)떡집$|식자재", re.I)
+# 길·건물·역 이름에 든 것은 뺀다: 임시수도기념로, 프라임시티, 박람회길, 역전시장, 종합운동장역, '주차장 1동'.
+_TEMP_ADDR = re.compile(
+    r"행사장|축제|특설|팝업|(?<![가-힣])임시(?!수도)|박람회(?!길|로)|(?<!역)전시장|이벤트홀|푸드트럭|"
+    r"(?:체육관|운동장|주차장|광장)(?!로|길|동|역|\d|\s*\d+\s*동)")
 
 
 def day(s):
@@ -42,6 +48,7 @@ def brief(start, end):
 
 def temporary(name, addr):
     """행사·팝업. 원천이 이름 끝에 (한시적) 을 붙여 준다(API 만, 파일에는 없다)."""
+    name = name or ""
     return "한시적" in name or "팝업" in name or bool(_TEMP_ADDR.search(addr or ""))
 
 
@@ -53,7 +60,8 @@ def clean(name):
 
 def group(service, kind, name):
     """앱의 갈래: food·cafe·bakery·bar. 음식점이 아닌 것은 None."""
-    if kind in _SKIP_TYPE or _SKIP_NAME.search(name or ""):
+    name = name or ""
+    if kind in _SKIP_TYPE or _SKIP_NAME.search(name):
         return None
     if service == "bakery":
         return "bakery"
@@ -62,7 +70,7 @@ def group(service, kind, name):
     got = _BY_TYPE.get(kind)
     if got == "cafe" or _CAFE.search(name):
         return "cafe"
-    if got == "bar" or _BAR.search(name):
+    if _BAR.search(name) or (got == "bar" and not (kind == "호프/통닭" and _CHICKEN.search(name))):
         return "bar"
     return "food"
 

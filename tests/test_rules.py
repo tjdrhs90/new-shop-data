@@ -98,3 +98,154 @@ def test_한도를_넘으면_다시_부르지_않는다(monkeypatch):
         assert False
     except build.Stop:
         assert len(calls) == 1
+
+
+def closing(**kw):
+    return raw(BPLC_NM="두레통닭", SALS_STTS_CD="03", LCPMT_YMD="2020-01-01", CLSBIZ_YMD="2026-12-24") | kw
+
+
+def made(changed, closed, months, today=dt.date(2026, 12, 29), opened=()):
+    got = {"food": (list(opened), list(changed)), "cafe": ([], []), "bakery": ([], [])}
+    return build.make({"c": "3240000"}, got, closed, months, today)
+
+
+def test_이름이_비어_와도_멈추지_않는다():
+    f, log = made([closing(BPLC_NM=None)], {}, {}, opened=[raw(BPLC_NM=None, CLSBIZ_YMD=None)])
+    assert f["s"] == [] and f["h"]["food"][1][-1] == 1            # 이름이 없어도 닫은 수에는 든다
+
+
+def test_층이_없는_주소에서_닫은_가게도_달별_수에_든다():
+    closed, months = {}, {}
+    line = closing(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609 (천호동)")
+    f, log = made([line], closed, months)
+    assert f["h"]["food"][1][-1] == 1 and log[0][1] == ""
+    f, log = made([line], closed, months)                         # 이틀 겹쳐 받아 또 온다
+    assert f["h"]["food"][1][-1] == 1 and not log
+    # 전국 파일을 만들기 전에 닫은 것은 이미 세어져 있다
+    f, log = made([closing(BPLC_NM="옛집", ROAD_NM_ADDR="서울특별시 강동구 양재대로 1 (천호동)", CLSBIZ_YMD=f"{build.BASE_DAY[:4]}-{build.BASE_DAY[4:6]}-{build.BASE_DAY[6:]}")], closed, months)
+    assert f["h"]["food"][1][-1] == 1 and not log
+    # 층 없는 새 가게에 층 없는 자리의 닫은 가게를 잇지 않는다
+    s = build.shop("food", raw(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609 (천호동)"))
+    assert build.before(s, closed, TODAY) is None
+
+
+def test_다시_영업으로_바뀌면_닫음을_지운다():
+    closed, months = {}, {}
+    made([closing()], closed, months)
+    f, log = made([closing(SALS_STTS_CD="01", CLSBIZ_YMD="")], closed, months)
+    assert f["h"]["food"][1][-1] == 0 and log[0][5] == "" and not any(closed.values())
+    f, log = made([closing(SALS_STTS_CD="01", CLSBIZ_YMD="")], closed, months)
+    assert not log
+
+
+def test_닫은_날이_고쳐져_오면_옮겨_센다():
+    closed, months = {}, {}
+    made([closing(CLSBIZ_YMD="2026-11-30")], closed, months)
+    f, log = made([closing(CLSBIZ_YMD="2026-12-24")], closed, months)
+    assert f["h"]["food"][1][-2:] == [0, 1] and len(sum(closed.values(), [])) == 1
+
+
+def test_닫음_기록은_뒤_줄이_앞_줄을_갈음한다(tmp_path, monkeypatch):
+    import gzip
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    (tmp_path / "raw" / "log").mkdir(parents=True)
+    with gzip.open(tmp_path / "raw" / "closed.tsv.gz", "wt", encoding="utf-8") as f:
+        f.write("1\t자리\t가\tfood\t202001\t20260101\n1\t자리\t나\tfood\t202001\t20260101\n")
+    (tmp_path / "raw" / "log" / "202612.tsv").write_text("1\t자리\t가\tfood\t202001\t\n1\t자리\t나\tfood\t202001\t20260105\n깨진 줄\n", encoding="utf-8")
+    assert build.load_closed()["1"]["자리"] == [["1", "자리", "나", "food", "202001", "20260105"]]
+
+
+def test_연_수는_없어지면_0_으로_돌아간다():
+    months = {"202612 food 0": 3, "202609 food 0": 7}
+    f, _ = made([], {}, months, opened=[raw(LCPMT_YMD="2026-12-02", CLSBIZ_YMD="2026-12-20", SALS_STTS_CD="03")])
+    assert f["h"]["food"][0][-1] == 0 and months["202609 food 0"] == 7       # 90일에 다 들지 않는 달은 그대로
+
+
+def test_앞날로_적힌_허가는_뺀다():
+    f, _ = made([], {}, {}, opened=[raw(LCPMT_YMD="2027-12-01"), raw(MNG_NO="M2", BPLC_NM="다른집", LCPMT_YMD="2026-12-28")])
+    assert [s["d"] for s in f["s"]] == ["20261228"] and "202712 food 0" not in str(f)
+
+
+def fake_api(monkeypatch, answer):
+    import io, json
+    seen = []
+
+    def urlopen(url, timeout=None):
+        seen.append(url)
+        got = answer(len(seen))
+        if isinstance(got, Exception):
+            raise got
+        return io.BytesIO(json.dumps(got).encode())
+    monkeypatch.setattr(build.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(build.time, "sleep", lambda s: None)
+    return seen
+
+
+OK = {"response": {"header": {"resultCode": "0"}, "body": {"totalCount": 1, "items": {"item": [{"BPLC_NM": "가"}]}}}}
+
+
+def test_키는_어느_모양으로_넣어도_한_번만_바뀌어_나간다(monkeypatch):
+    seen = fake_api(monkeypatch, lambda n: OK)
+    for key in ("ab+c/d==", "ab%2Bc%2Fd%3D%3D"):
+        monkeypatch.setenv("DATA_GO_KR_KEY", key)
+        build.page("bakeries", 1)
+    assert all("serviceKey=ab%2Bc%2Fd%3D%3D&" in u for u in seen)
+
+
+def test_응답이_끊기면_다시_받고_빈_응답도_읽는다(monkeypatch):
+    import http.client
+    monkeypatch.setenv("DATA_GO_KR_KEY", "x")
+    empty = {"response": {"header": {"resultCode": "0"}, "body": {"totalCount": 0, "items": ""}}}
+    seen = fake_api(monkeypatch, lambda n: http.client.IncompleteRead(b"") if n == 1 else empty)
+    assert build.page("bakeries", 1) == (0, []) and len(seen) == 2
+
+
+def test_가게가_크게_줄면_아무것도_쓰지_않는다(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw" / "months.json").write_text("{}")
+    import gzip
+    gzip.open(tmp_path / "raw" / "closed.tsv.gz", "wt").close()
+    (tmp_path / "v1" / "r").mkdir(parents=True)
+    old = json.dumps({"s": [{"i": str(n)} for n in range(10)]})
+    (tmp_path / "v1" / "r" / "3240000.json").write_text(old)
+    regions = [{"c": "3240000", "n": "강동구", "s": "서울"}]
+    rows = [raw(MNG_NO=f"M{n}", BPLC_NM=f"가게{n}", SALS_STTS_CD="1") for n in range(10)]      # 값 모양이 달라 전부 걸러진다
+    got = {"3240000": {"food": (rows, []), "cafe": ([], []), "bakery": ([], [])}}
+    assert build.write(regions, got, TODAY, {"since": "20261223"}) is False
+    assert (tmp_path / "v1" / "r" / "3240000.json").read_text() == old and not (tmp_path / "raw" / "state.json").exists()
+    for r in rows:
+        r["SALS_STTS_CD"] = "01"
+    assert build.write(regions, got, TODAY, {"since": "20261223"}) is True
+    assert json.loads((tmp_path / "v1" / "index.json").read_text())["r"][0]["k"] == 10
+
+
+def test_치킨집과_지점_이름은_술집이_아니다():
+    for kind, name in (("호프/통닭", "교촌치킨 고덕3호점"), ("호프/통닭", "비비큐 광양황금점"), ("호프/통닭", "케이에프씨춘천후평점"), ("한식", "마더스닭강정원주점"), ("한식", "금돼지집 청주점")):
+        assert rules.group("food", kind, name) == "food", name
+    for kind, name in (("호프/통닭", "덕성치킨호프"), ("호프/통닭", "봉구비어 양재역2호점"), ("한식", "온정요리주점"), ("정종/대포집/소주방", "금호소주방")):
+        assert rules.group("food", kind, name) == "bar", name
+
+
+def test_이름만_닮은_보통_가게는_거르지_않는다():
+    for name in ("정육식당 오나인", "슈퍼크리스피 대흥역점", "육식사관학교 청원점", "훈스돈까스 청주대학교점", "맘스터치대자인병원점", "호떡집", "청담피자 진천스크린점", "고봉민김밥인구미해마루골프점"):
+        assert rules.group("food", "한식", name) == "food", name
+    for name in ("장덕리슈퍼", "월드스크린골프", "삼육서울병원(베지랜드)", "성산현대요양병원장례식장", "한국도로공사 합천지사 구내식당", "○○초등학교"):
+        assert rules.group("food", "한식", name) is None, name
+    assert rules.group("food", "푸드트럭", "더맨푸드트럭") is None
+
+
+def test_길과_건물_이름은_행사장이_아니다():
+    for addr in ("부산광역시 서구 임시수도기념로 9, 3층 (부민동2가)", "인천광역시 영종구 햇내로13번길 17, 프라임시티Ⅰ 1층 106호 (운서동)", "전남 여수시 박람회길 1, 국제관 D동 3층 (덕충동)",
+                 "경기도 수원시 팔달구 매산로 2-10, 역전시장 A동 1층 37호 (매산로1가)", "서울특별시 송파구 올림픽로 지하 23, 종합운동장역 지하1층 218-107호 (잠실동)",
+                 "경기도 화성시 동탄대로 82, 레이크파로스 주차장 1동 지하1층 B06호 (산척동)"):
+        assert not rules.temporary("가게", addr), addr
+    for addr in ("충청북도 제천시 명동 68-5 제천예술의전당 부설주차장", "경기도 고양시 일산서구 킨텍스로 217-59, 제2킨텍스전시장 10홀 일부호 (대화동)", "서울 강남구 영동대로 513, 코엑스 B홀 (2027 창업박람회 부스) (삼성동)",
+                 "충청남도 천안시 서북구 번영로 208, 종합운동장 (백석동)", "강원 강릉시 성남동 1 임시 판매장"):
+        assert rules.temporary("가게", addr), addr
+
+
+def test_로로_끝나는_동():
+    assert build.dong("", "서울특별시 종로구 세종대로 169, 삼보빌딩 2층 (세종로)") == "세종로"
+    assert build.dong("", "서울특별시 중구 을지로 100, 1층 (을지로2가)") == "을지로2가"
