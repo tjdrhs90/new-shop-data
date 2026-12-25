@@ -43,7 +43,7 @@ def test_팝업과_행사():
 
 
 def test_층이_없는_주소는_같은_자리로_보지_않는다():
-    assert rules.spot("서울특별시 송파구 올림픽로 300 (신천동)") == ""
+    assert rules.spot("서울특별시 송파구 올림픽로 300, 롯데월드몰 (신천동)") == ""
     assert rules.spot("서울 도봉구 해등로16길 104, 지상1층 (창동)") == rules.spot("서울 도봉구 해등로16길 104, 1층 (창동)")
     assert rules.spot("서울 강남구 테헤란로 1, 1층 102호") != rules.spot("서울 강남구 테헤란로 1, 1층 103호")
 
@@ -116,16 +116,16 @@ def test_이름이_비어_와도_멈추지_않는다():
 
 def test_층이_없는_주소에서_닫은_가게도_달별_수에_든다():
     closed, months = {}, {}
-    line = closing(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609 (천호동)")
+    line = closing(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609, 조희빌딩 (천호동)")
     f, log = made([line], closed, months)
     assert f["h"]["food"][1][-1] == 1 and log[0][1] == ""
     f, log = made([line], closed, months)                         # 이틀 겹쳐 받아 또 온다
     assert f["h"]["food"][1][-1] == 1 and not log
     # 전국 파일을 만들기 전에 닫은 것은 이미 세어져 있다
-    f, log = made([closing(BPLC_NM="옛집", ROAD_NM_ADDR="서울특별시 강동구 양재대로 1 (천호동)", CLSBIZ_YMD=f"{build.BASE_DAY[:4]}-{build.BASE_DAY[4:6]}-{build.BASE_DAY[6:]}")], closed, months)
+    f, log = made([closing(BPLC_NM="옛집", ROAD_NM_ADDR="서울특별시 강동구 양재대로 1, 옛빌딩 (천호동)", CLSBIZ_YMD=f"{build.BASE_DAY[:4]}-{build.BASE_DAY[4:6]}-{build.BASE_DAY[6:]}")], closed, months)
     assert f["h"]["food"][1][-1] == 1 and not log
     # 층 없는 새 가게에 층 없는 자리의 닫은 가게를 잇지 않는다
-    s = build.shop("food", raw(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609 (천호동)"))
+    s = build.shop("food", raw(ROAD_NM_ADDR="서울특별시 강동구 양재대로 1609, 조희빌딩 (천호동)"))
     assert build.before(s, closed, TODAY) is None
 
 
@@ -249,3 +249,16 @@ def test_길과_건물_이름은_행사장이_아니다():
 def test_로로_끝나는_동():
     assert build.dong("", "서울특별시 종로구 세종대로 169, 삼보빌딩 2층 (세종로)") == "세종로"
     assert build.dong("", "서울특별시 중구 을지로 100, 1층 (을지로2가)") == "을지로2가"
+
+
+def test_상세_주소가_없으면_반년_안에_닫은_곳만_잇는다():
+    addr = "강원특별자치도 속초시 번영로129번길 9-2 (동명동)"
+    s = build.shop("food", raw(BPLC_NM="앙퓨제", ROAD_NM_ADDR=addr, LCPMT_YMD="2026-12-21"))
+    assert link(s, old("신흥면옥", "20260908", addr))[0] == "신흥면옥"
+    assert link(s, old("신흥면옥", "20260301", addr)) is None
+    assert link(s, old("신흥면옥", "20260908", addr + ", 1층")) is None
+
+
+def test_아파트_이름을_동으로_읽지_않는다():
+    assert build.dong("전남광주통합특별시 장흥군 장흥읍 1", "전남광주통합특별시 장흥군 장흥읍 장흥로 1 (장흥 코아루 해피트리)") == "장흥읍"
+    assert build.dong("경상남도 거창군 거창읍 1", "경상남도 거창군 거창읍 거열로 1, 113동 1층") == "거창읍"

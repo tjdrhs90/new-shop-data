@@ -33,7 +33,7 @@ def day(s):
     return re.sub(r"\D", "", s or "")[:8]
 
 
-def _date(s):
+def date(s):
     try:
         return dt.datetime.strptime(s, "%Y%m%d").date()
     except ValueError:
@@ -42,7 +42,7 @@ def _date(s):
 
 def brief(start, end):
     """석 달을 못 채우고 닫은 것은 행사 매장이다. 새 가게·닫은 가게 어느 쪽으로도 세지 않는다."""
-    a, b = _date(start), _date(end)
+    a, b = date(start), date(end)
     return bool(a and b and (b - a).days < 90)
 
 
@@ -76,9 +76,13 @@ def group(service, kind, name):
 
 
 def spot(addr):
-    """같은 자리인지 견주는 열쇠. 층·호가 없으면 건물에 여럿이라 한 자리로 볼 수 없다."""
+    """같은 자리인지 견주는 열쇠. 상세 주소에 층·호가 없으면 어느 칸인지 알 수 없어 비운다.
+
+    상세 주소가 아예 없는 것은 단독 건물이 많다(군·소도시). 끝이 쉼표인 열쇠로 따로 두고 더 까다롭게 잇는다."""
     a = re.sub(r"\([^)]*\)\s*$", "", addr or "")
     head, _, tail = a.partition(",")
+    if not tail.strip():
+        return re.sub(r"\s+", "", head) + "," if head.strip() else ""
     if not re.search(r"\d+\s*(층|호)", tail):
         return ""
     tail = re.sub(r"지상\s*|일부호?|제(?=\d|비)|\s+", "", tail)

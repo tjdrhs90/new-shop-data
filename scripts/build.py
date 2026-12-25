@@ -86,12 +86,12 @@ def lonlat(x, y):
 
 def dong(lot, road):
     """동·읍·면. 도로명주소 끝 괄호가 가장 정확하고, 없으면 지번주소에서 찾는다."""
-    m = re.search(r"\(([^,)]+(?:동|가|리|로))(?:\d*가)?[,)]", road or "")     # 세종로·남성로 같은 동도 있다
+    m = re.search(r"\(([가-힣][가-힣\d·.]*(?:동|가|리|로))(?:\d*가)?[,)]", road or "")     # 세종로·남성로 같은 동도 있다
     if m:
         return m[1].strip()
     for a in (lot, road):
         for w in (a or "").split()[1:5]:
-            if re.fullmatch(r"[가-힣\d·.]+(동|읍|면|가)", w):
+            if re.fullmatch(r"[가-힣][가-힣\d·.]*(동|읍|면|가)", w):
                 return w
     return ""
 
@@ -121,12 +121,14 @@ def before(s, closed, today):
     limit = (today - dt.timedelta(days=BEFORE)).strftime("%Y%m%d")
     at = rules.spot(s["a"])
     if not at:
-        return None                          # 층·호 없는 주소는 건물에 여럿이라 잇지 않는다
+        return None                          # 상세 주소는 있는데 층·호가 없으면 어느 칸인지 모른다
     old = {(c[2], c[5]): c for c in closed.get(at, []) if limit <= c[5] and c[5][:6] <= s["d"][:6]}
     names = {rules.norm(c[2]) for c in old.values()}
     if len(names) != 1:
         return None
     c = max(old.values(), key=lambda c: c[5])
+    if at.endswith(",") and (rules.date(s["d"]) - rules.date(c[5])).days > 180:
+        return None                          # 층·호가 없는 주소는 막 닫은 자리일 때만 같은 자리로 본다
     me = rules.norm(s["n"])
     if not me or me in names or any(me in n or n in me for n in names):
         return None                          # 주인만 바뀌었거나 허가를 다시 받은 같은 가게
