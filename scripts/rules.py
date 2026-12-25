@@ -1,0 +1,81 @@
+"""무엇을 새 가게로 볼지 정하는 규칙. 받는 쪽(build)과 준비(base)가 같이 쓴다."""
+import datetime as dt
+import re
+
+SERVICES = {"food": "general_restaurants_v2", "cafe": "rest_cafes_v2", "bakery": "bakeries"}
+
+# 앱의 갈래. 저장값이라 바꾸지 않는다.
+_BY_TYPE = {
+    "커피숍": "cafe", "다방": "cafe", "전통찻집": "cafe", "떡카페": "cafe", "아이스크림": "cafe", "키즈카페": "cafe",
+    "중국식": "food", "일식": "food", "한식": "food", "분식": "food", "경양식": "food",
+    "호프/통닭": "bar", "감성주점": "bar", "정종/대포집/소주방": "bar", "라이브카페": "bar", "룸살롱": None, "까페": "cafe",
+}
+_SKIP_TYPE = {"편의점", "철도역구내", "극장", "유원지", "관광호텔", "출장조리", "이동조리", "고속도로", "일반조리판매 "}
+_CAFE = re.compile(r"카페|커피|까페|coffee|cafe|café|다방|찻집|티하우스|로스터|에스프레소|디저트", re.I)
+_BAKERY = re.compile(r"베이커리|제과|빵|베이크|케이크|케잌|bakery|bake|과자점|도넛|쿠키|베이글", re.I)
+_BAR = re.compile(r"호프|포차|이자카야|주점|술집|맥주|와인바|펍|\bpub\b|\bbar\b|혼술|칵테일", re.I)
+_SKIP_NAME = re.compile(
+    r"편의점|씨유|\bCU\b|지에스\s*\(?(?:GS)?\)?\s*25|GS\s*25|세븐일레븐|이마트\s*24|미니스톱|"
+    r"PC방|피씨방|PC\b|피시방|노래|당구|스크린|골프|볼링|만화|키즈풀|"
+    r"구내식당|급식|요양|병원|어린이집|유치원|학교|교회|장례|웨딩|예식|"
+    r"컴퍼니$|푸드시스템|에프앤비$|F&B$|유통$|상사$|마트$|슈퍼|정육|떡집$|식자재", re.I)
+_TEMP_ADDR = re.compile(r"행사장|축제|특설|팝업|임시|박람회|전시장|이벤트홀|푸드트럭|(?:체육관|운동장|주차장|광장)(?!로|길|동|\d)")
+_MALL = re.compile(r"백화점|아울렛|아웃렛")
+
+
+def day(s):
+    return re.sub(r"\D", "", s or "")[:8]
+
+
+def _date(s):
+    try:
+        return dt.datetime.strptime(s, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def brief(start, end):
+    """석 달을 못 채우고 닫은 것은 행사 매장이다. 새 가게·닫은 가게 어느 쪽으로도 세지 않는다."""
+    a, b = _date(start), _date(end)
+    return bool(a and b and (b - a).days < 90)
+
+
+def temporary(name, addr):
+    """행사·팝업. 원천이 이름 끝에 (한시적) 을 붙여 준다(API 만, 파일에는 없다)."""
+    return "한시적" in name or "팝업" in name or bool(_TEMP_ADDR.search(addr or ""))
+
+
+def clean(name):
+    name = re.sub(r"\(\s*한시적\s*\)", "", name or "")
+    name = re.sub(r"주식회사|유한회사|\(주\)|㈜|\(유\)", " ", name)
+    return re.sub(r"\s+", " ", name).strip(" -,.")
+
+
+def group(service, kind, name):
+    """앱의 갈래: food·cafe·bakery·bar. 음식점이 아닌 것은 None."""
+    if kind in _SKIP_TYPE or _SKIP_NAME.search(name or ""):
+        return None
+    if service == "bakery":
+        return "bakery"
+    if _BAKERY.search(name):
+        return "bakery"
+    got = _BY_TYPE.get(kind)
+    if got == "cafe" or _CAFE.search(name):
+        return "cafe"
+    if got == "bar" or _BAR.search(name):
+        return "bar"
+    return "food"
+
+
+def spot(addr):
+    """같은 자리인지 견주는 열쇠. 층·호가 없으면 건물에 여럿이라 한 자리로 볼 수 없다."""
+    a = re.sub(r"\([^)]*\)\s*$", "", addr or "")
+    head, _, tail = a.partition(",")
+    if not re.search(r"\d+\s*(층|호)", tail):
+        return ""
+    tail = re.sub(r"지상\s*|일부호?|제(?=\d|비)|\s+", "", tail)
+    return re.sub(r"\s+", "", head) + "," + tail.strip(",")
+
+
+def norm(s):
+    return re.sub(r"[\W_]|본점|직영점|점$", "", s or "").lower()
