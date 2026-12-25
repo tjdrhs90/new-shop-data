@@ -23,7 +23,7 @@ def page(service, no, **cond):
     # 포털이 주는 키는 %2B 처럼 이미 바꿔 놓은 것과 아닌 것 두 가지다. 어느 쪽을 넣어도 한 번만 바뀌어 나가게 푼다.
     q = {"serviceKey": urllib.parse.unquote(os.environ["DATA_GO_KR_KEY"]), "pageNo": no, "numOfRows": 100, "returnType": "json"}
     q |= {f"cond[{k.replace('__', '::')}]": v for k, v in cond.items()}
-    url = f"https://apis.data.go.kr/1741000/{service}/info?" if service == "bakeries" else f"https://apis.data.go.kr/1741000/{service}/info_v2?"
+    url = f"https://apis.data.go.kr/1741000/{service}/{'info_v2' if service.endswith('_v2') else 'info'}?"
     for turn in range(4):
         try:
             with urllib.request.urlopen(url + urllib.parse.urlencode(q), timeout=30) as r:
@@ -66,6 +66,41 @@ def fetch(org, today, since):
     return got
 
 
+def fetch_stays(today):
+    """전국에서 90일 안에 허가 난 숙소. 모두 천 곳 남짓이라 지역을 나누지 않고 한 번에 받는다."""
+    start = (today - dt.timedelta(days=DAYS)).strftime("%Y%m%d")
+    return {s: rows(s, LCPMT_YMD__GTE=start) for s in rules.STAYS}
+
+
+def stays(got, today):
+    """새 숙소 목록, 새것부터. 지역 코드 `c` 가 붙는다. 전 가게와 달별 수는 만들지 않는다."""
+    first, now, out = (today - dt.timedelta(days=DAYS)).strftime("%Y%m%d"), f"{today:%Y%m%d}", {}
+    for service, opened in got.items():
+        for r in opened:
+            name, addr = rules.clean(r["BPLC_NM"]), re.sub(r"\s+", " ", r["ROAD_NM_ADDR"] or r["LOTNO_ADDR"] or "").strip()
+            org, start = r["OPN_ATMY_GRP_CD"], rules.day(r["LCPMT_YMD"])
+            if r["SALS_STTS_CD"] != "01" or not name or not addr or len(start) != 8 or not first <= start <= now:
+                continue
+            # 관리번호는 지역끼리 겹친다(한옥체험업).
+            s = {"i": f"s{rules.STAYS[service][0]}{org}-{r['MNG_NO']}", "n": name, "g": "stay", "u": rules.stay_type(service, r.get("BZSTAT_SE_NM")),
+                 "d": start, "a": addr, "o": dong(r["LOTNO_ADDR"], r["ROAD_NM_ADDR"]), "c": org}
+            at = lonlat(r["CRD_INFO_X"], r["CRD_INFO_Y"])
+            if at:
+                s["p"] = at
+            # 한 건물의 호실마다 따로 허가를 받은 숙소는 하나로 본다. 가장 새 허가를 남긴다.
+            same = (org, rules.norm(re.sub(r"[\s-]*\d+\s*호?$", "", name)) or name, re.sub(r"\s", "", re.split(r"[,(]", addr)[0]))
+            if same not in out or (out[same]["d"], out[same]["i"]) < (s["d"], s["i"]):
+                out[same] = s
+    return sorted(out.values(), key=lambda s: (s["d"], s["i"]), reverse=True)
+
+
+def with_stays(files, new):
+    """지역 파일에 그 지역 숙소를 섞어 넣는다. 이미 든 숙소는 갈아 끼운다."""
+    for code, f in files.items():
+        mine = [{k: v for k, v in s.items() if k != "c"} for s in new if s["c"] == code]
+        f["s"] = sorted([s for s in f["s"] if s["g"] != "stay"] + mine, key=lambda s: (s["d"], s["i"]), reverse=True)
+
+
 _tm = None
 
 
@@ -75,7 +110,7 @@ def lonlat(x, y):
         x, y = float(x), float(y)
     except (TypeError, ValueError):
         return None
-    if x < 1000 or y < 1000:                 # 좌표가 없는 곳을 0 으로 적어 오면 제주 바다가 된다
+    if x < 1000:                             # 좌표가 없는 곳을 0 으로 적어 온다. y 는 제주시 남쪽부터 0 아래라 보지 않는다
         return None
     if _tm is None:
         import pyproj
@@ -253,7 +288,14 @@ def make(region, got, closed, months, today):
     return {"v": 1, "c": org, "m": span[0], "h": stats, "s": shops}, log
 
 
-def write(regions, got, today, state, check=True):
+def old_stays():
+    try:
+        return json.loads((ROOT / "v1" / "stay.json").read_text())["s"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def write(regions, got, today, state, new_stays=None, check=True):
     """전부 만든 뒤에 한꺼번에 쓴다. 가게 수가 크게 줄었으면(원천 값 모양이 바뀌어 다 걸러짐) 아무것도 쓰지 않는다."""
     total = sum(len(o) for g in got.values() for o, _ in g.values())
     closed, months, log, index, files = load_closed(), json.loads((ROOT / "raw" / "months.json").read_text()), [], [], {}
@@ -263,7 +305,17 @@ def write(regions, got, today, state, check=True):
         files[r["c"]] = f
         near = [s["p"] for s in f["s"] if "p" in s]
         mid = [sorted(v)[len(v) // 2] for v in zip(*near)] if near else r.get("p")
-        index.append({"c": r["c"], "n": r["n"], "s": r["s"], "p": mid, "k": len([s for s in f["s"] if "t" not in s])})
+        index.append({"c": r["c"], "n": r["n"], "s": r["s"], "p": mid})
+    known = {r["c"] for r in regions}
+    had = old_stays()
+    # 숙소를 받지 않았으면(from_files) 있던 것을 그대로 둔다.
+    new_stays = had if new_stays is None else [s for s in new_stays if s["c"] in known]
+    if check and len(new_stays) < len(had) * 0.6:
+        print(f"숙소가 {len(had)} → {len(new_stays)} 곳으로 크게 줄어 지난번 것을 둔다")
+        return False
+    with_stays(files, new_stays)
+    for r in index:
+        r["k"] = len([s for s in files[r["c"]]["s"] if "t" not in s])
     was = 0
     for r in regions:
         try:
@@ -274,6 +326,7 @@ def write(regions, got, today, state, check=True):
     if check and shown < was * 0.6:
         print(f"가게가 {was} → {shown} 곳으로 크게 줄어 지난번 것을 둔다")
         return False
+    dump(ROOT / "v1" / "stay.json", {"v": 1, "s": new_stays})
     for code, f in files.items():
         dump(ROOT / "v1" / "r" / f"{code}.json", f)
     if log:
@@ -285,7 +338,7 @@ def write(regions, got, today, state, check=True):
     dump(ROOT / "v1" / "index.json", {"v": 1, "d": f"{today:%Y%m%d}", "u": newest, "r": index})
     dump((ROOT / "raw" / "months.json"), months)
     dump(ROOT / "raw" / "state.json", state | {"total": total})
-    print(f"{total}줄, 가게 {shown}곳, 닫음 기록 {len(log)}줄, 가장 새 허가 {newest}")
+    print(f"{total}줄, 가게 {shown}곳(숙소 {len(new_stays)}), 닫음 기록 {len(log)}줄, 가장 새 허가 {newest}")
     return True
 
 
@@ -312,11 +365,16 @@ def main():
     if bad:
         print("실패", bad[:5], len(bad))
         return 1                             # 하나라도 빠지면 since 를 넘기지 않는다. 다음 날 다시 받는다.
+    try:
+        lodging = stays(fetch_stays(today), today)
+    except (Stop, RuntimeError) as e:
+        print("숙소 실패:", e)
+        return 1
     total = sum(len(o) for g in got.values() for o, _ in g.values())
     if state.get("total", 0) * 0.6 > total:
         print(f"{state['total']} → {total} 줄로 크게 줄어 지난번 것을 둔다")
         return 1
-    return 0 if write(regions, got, today, {"since": f"{today:%Y%m%d}"}) else 1
+    return 0 if write(regions, got, today, {"since": f"{today:%Y%m%d}"}, lodging) else 1
 
 
 if __name__ == "__main__":

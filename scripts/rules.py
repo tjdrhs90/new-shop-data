@@ -3,6 +3,8 @@ import datetime as dt
 import re
 
 SERVICES = {"food": "general_restaurants_v2", "cafe": "rest_cafes_v2", "bakery": "bakeries"}
+# 숙소. 값의 첫 글자가 id 에 든다.
+STAYS = {"lodgings": "lodging", "rural_homestays": "rural", "hanok_experience": "hanok"}
 
 # 앱의 갈래. 저장값이라 바꾸지 않는다.
 _BY_TYPE = {
@@ -91,3 +93,16 @@ def spot(addr):
 
 def norm(s):
     return re.sub(r"[\W_]|본점|직영점|점$", "", s or "").lower()
+
+
+def stay_type(service, kind):
+    """숙소가 어떤 곳인지 화면에 적을 말."""
+    if service == "rural_homestays":
+        return "민박"
+    if service == "hanok_experience":
+        return "한옥"
+    kind = kind or ""
+    for word, name in (("호텔", "호텔"), ("콘도", "콘도"), ("여관", "여관"), ("여인숙", "여인숙"), ("생활", "생활숙박")):
+        if word in kind:
+            return name
+    return "숙박"

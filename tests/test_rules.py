@@ -70,6 +70,8 @@ def test_동():
 def test_좌표():
     lat, lon = build.lonlat("204660.0", "444180.0")
     assert abs(lat - 37.4975) < .01 and abs(lon - 127.05) < .01
+    lat, lon = build.lonlat("152646.1", "-795.7")        # 제주는 y 가 0 아래다
+    assert abs(lat - 33.488) < .01 and abs(lon - 126.491) < .01
     assert build.lonlat("", "") is None and build.lonlat("0", "0") is None
 
 
@@ -262,3 +264,47 @@ def test_상세_주소가_없으면_반년_안에_닫은_곳만_잇는다():
 def test_아파트_이름을_동으로_읽지_않는다():
     assert build.dong("전남광주통합특별시 장흥군 장흥읍 1", "전남광주통합특별시 장흥군 장흥읍 장흥로 1 (장흥 코아루 해피트리)") == "장흥읍"
     assert build.dong("경상남도 거창군 거창읍 1", "경상남도 거창군 거창읍 거열로 1, 113동 1층") == "거창읍"
+
+
+def stay(**kw):
+    return raw(BPLC_NM="하도 민박", ROAD_NM_ADDR="제주특별자치도 제주시 구좌읍 하도3길 103", LOTNO_ADDR="제주특별자치도 제주시 구좌읍 하도리 1", OPN_ATMY_GRP_CD="6510000") | kw
+
+
+def test_숙소():
+    got = {"rural_homestays": [stay(), stay(MNG_NO="M2", BPLC_NM="닫은 민박", SALS_STTS_CD="03"), stay(MNG_NO="M3", BPLC_NM="앞날", LCPMT_YMD="2027-01-02"),
+                               stay(MNG_NO="M4", BPLC_NM="옛날", LCPMT_YMD="2026-01-02")],
+           "hanok_experience": [stay(BPLC_NM="같은 번호 한옥", OPN_ATMY_GRP_CD="5050000"), stay(BPLC_NM="다른 곳 한옥", OPN_ATMY_GRP_CD="4640000")]}
+    out = build.stays(got, TODAY)
+    assert {(s["n"], s["u"], s["c"]) for s in out} == {("하도 민박", "민박", "6510000"), ("같은 번호 한옥", "한옥", "5050000"), ("다른 곳 한옥", "한옥", "4640000")}
+    assert len({s["i"] for s in out}) == 3               # 관리번호가 지역끼리 겹쳐도 id 는 다르다
+    assert out[0]["g"] == "stay" and next(s for s in out if s["n"] == "하도 민박")["o"] == "구좌읍"
+
+
+def test_한_건물의_호실은_한_숙소다():
+    road = "부산광역시 해운대구 달맞이길 1"
+    got = {"lodgings": [stay(MNG_NO=f"M{i}", BPLC_NM=n, ROAD_NM_ADDR=f"{road}, {i}층", BZSTAT_SE_NM="숙박업(생활)", LCPMT_YMD=f"2026-11-0{i}")
+                        for i, n in enumerate(["영무호텔 2302호", "영무호텔", "영무호텔 1802호", "다른스테이"], 1)]}
+    out = build.stays(got, TODAY)
+    assert [(s["n"], s["u"]) for s in out] == [("다른스테이", "생활숙박"), ("영무호텔 1802호", "생활숙박")]
+
+
+def test_숙소는_지역_파일에_갈아_끼운다():
+    files = {"1": {"s": [{"i": "a", "g": "food", "d": "20261201"}, {"i": "old", "g": "stay", "d": "20261202"}]}, "2": {"s": []}}
+    build.with_stays(files, [{"i": "n", "g": "stay", "d": "20261203", "c": "1"}])
+    assert [s["i"] for s in files["1"]["s"]] == ["n", "a"] and "c" not in files["1"]["s"][0] and files["2"]["s"] == []
+
+
+def test_숙소가_크게_줄면_아무것도_쓰지_않고_안_받았으면_있던_것을_둔다(tmp_path, monkeypatch):
+    import gzip, json
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw" / "months.json").write_text("{}")
+    gzip.open(tmp_path / "raw" / "closed.tsv.gz", "wt").close()
+    regions, got = [{"c": "1", "n": "가", "s": "나"}], {"1": {"food": ([], []), "cafe": ([], []), "bakery": ([], [])}}
+    new = [{"i": f"s{n}", "g": "stay", "d": "20261201", "c": "1", "n": "숙소"} for n in range(10)]
+    assert build.write(regions, got, TODAY, {}, new) is True
+    index = json.loads((tmp_path / "v1" / "index.json").read_text())
+    assert index["r"][0]["k"] == 10 and len(json.loads((tmp_path / "v1" / "stay.json").read_text())["s"]) == 10
+    assert build.write(regions, got, TODAY, {}, new[:3]) is False
+    assert build.write(regions, got, TODAY, {}) is True
+    assert len(json.loads((tmp_path / "v1" / "r" / "1.json").read_text())["s"]) == 10
